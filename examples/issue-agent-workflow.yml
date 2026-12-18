@@ -1,0 +1,41 @@
+# Run issue-fix-agent automatically on new issues.
+#
+# Copy this file to .github/workflows/issue-agent.yml in the repository the agent should watch, then set:
+#   Settings > Secrets and variables > Actions
+#     variable  LLM_BASE_URL   e.g. https://api.groq.com/openai/v1
+#     variable  LLM_MODEL      a model with tool calling, e.g. llama-3.3-70b-versatile
+#     secret    LLM_API_KEY
+#
+# The job can read the code and write issue comments, nothing else. It cannot push.
+
+name: issue-agent
+
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  suggest-fix:
+    # new issues, or older ones when someone adds the "agent" label
+    if: github.event.action == 'opened' || github.event.label.name == 'agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install git+https://github.com/sahariya-divyansh/issue-fix-agent.git
+      - name: Investigate and comment
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          ISSUE_REF: ${{ github.repository }}#${{ github.event.issue.number }}
+        # exit code 2 means "analysis only, no patch": still a useful comment, not a failure
+        run: issue-agent "$ISSUE_REF" --repo-path . --post || test $? -eq 2
